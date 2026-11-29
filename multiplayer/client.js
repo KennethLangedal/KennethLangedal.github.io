@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let roomId = new URLSearchParams(location.search).get('room');
 let credential = null, state = null, source = null, connected = false, busy = false;
-let analysisOpened = false, analysisTimer = null, renderedRound = null, analysisRound = null;
+let analysisOpened = false, analysisTimer = null, renderedRound = null, analysisRound = null, armedZero = null;
 const storageKey = () => `yatzy-room:${roomId}`;
 function message(value = '') { $('message').textContent = value; }
 function saveCredential(value) {
@@ -92,10 +92,16 @@ addEventListener('pointerdown', event => {
     event.stopPropagation();
 }, true);
 addEventListener('click', event => {
-    if (!swallowClick) return;
-    swallowClick = false;
-    event.preventDefault();
-    event.stopPropagation();
+    if (swallowClick) {
+        swallowClick = false;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+    }
+    if (armedZero !== null && !event.target.closest?.('td.pick')) {
+        armedZero = null;
+        render();
+    }
 }, true);
 
 function render() {
@@ -107,6 +113,7 @@ function render() {
         clearTimeout(animationTimer);
         analysisOpened = false;
         animating = false;
+        armedZero = null;
         display = null;
         latest = [];
         previousMasks = [];
@@ -248,11 +255,23 @@ function render() {
             if (used) td.textContent = p.cells[i];
             else if (allowed) {
                 const points = placement.scores[i] + placement.bonus;
-                td.textContent = points || '';
+                const confirming = points === 0 && armedZero === i;
+                td.textContent = confirming ? '0?' : (points || '');
                 td.classList.toggle('preview', points !== 0);
+                td.classList.toggle('confirm-zero', confirming);
                 td.setAttribute('role', 'button'); td.tabIndex = 0;
-                td.setAttribute('aria-label', 'Score ' + points + ' in ' + cell.label);
-                td.onclick = () => { if (!busy) action({ type: 'score', cell: i }); };
+                td.setAttribute('aria-label', confirming ? 'Tap again to score 0 in ' + cell.label : 'Score ' + points + ' in ' + cell.label);
+                td.onclick = event => {
+                    if (busy) return;
+                    if (points === 0 && armedZero !== i) {
+                        event.stopPropagation();
+                        armedZero = i;
+                        render();
+                        return;
+                    }
+                    armedZero = null;
+                    action({ type: 'score', cell: i });
+                };
                 td.onkeydown = event => {
                     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); td.click(); }
                 };
@@ -281,6 +300,7 @@ function result() {
 }
 async function action(data) {
     if (busy || !connected) return;
+    armedZero = null;
     busy = true;
     if (data.type === 'hold') state.held[data.die] = !state.held[data.die];
     render(); message();
