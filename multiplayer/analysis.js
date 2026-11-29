@@ -194,13 +194,13 @@ async function showAnalysis(state, replay) {
     screen.hidden = false;
     screen.innerHTML = `
         <div class="sheet">
-            <div id="analysis-content"><p class="loading">Pricing decisions with solver…</p></div>
             <div class="actions">
                 <button id="close-analysis" type="button">Back to score sheet</button>
                 <button id="analysis-replay" type="button" hidden disabled>Play again</button>
                 <a id="analysis-highscores" href="https://kennethlangedal.github.io/highscores/#${state.variant}">Highscores</a>
                 <a id="analysis-new-game" href="/multiplayer/">New room</a>
             </div>
+            <div id="analysis-content"><p class="loading">Pricing decisions with solver…</p></div>
         </div>
     `;
     const content = document.getElementById('analysis-content');
