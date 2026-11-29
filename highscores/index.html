@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Highscores — Yatzy</title>
+    <link rel="stylesheet" href="/shared/styles.css">
+    <link rel="stylesheet" href="/highscores/style.css">
+</head>
+<body>
+    <main class="wrap">
+        <header class="top">
+            <a class="back" href="/">← Kenneth Langedal</a>
+            <a class="play" href="https://89.167.37.171/multiplayer/">Play online</a>
+        </header>
+
+        <h1>Highscores</h1>
+        <p class="intro">Top 50 verified scores from online games (solo or 2–5 players).</p>
+
+        <nav class="tabs" role="tablist" aria-label="Game variant">
+            <button type="button" role="tab" class="tab active" data-variant="maxi" aria-selected="true">Maxi Yatzy</button>
+            <button type="button" role="tab" class="tab" data-variant="yatzy" aria-selected="false">Yatzy</button>
+            <button type="button" role="tab" class="tab" data-variant="yahtzee" aria-selected="false">Yahtzee</button>
+        </nav>
+
+        <p id="status" class="status" role="status">Loading highscores…</p>
+
+        <section id="board" hidden>
+            <table class="scores-table">
+                <thead>
+                    <tr>
+                        <th class="rank">#</th>
+                        <th class="name">Player</th>
+                        <th class="score">Score</th>
+                        <th class="players">Mode</th>
+                        <th class="date">Date</th>
+                    </tr>
+                </thead>
+                <tbody id="rows"></tbody>
+            </table>
+        </section>
+    </main>
+
+    <script src="/shared/config.js"></script>
+    <script src="/highscores/highscores.js"></script>
+</body>
+</html>

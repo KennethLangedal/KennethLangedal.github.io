@@ -19,9 +19,9 @@ function sortedHoldMask(dice, held) {
 }
 function createRoom(variant, name, playerCount = 2) {
     check(rules.has(variant), 'Unknown game variant.');
-    check(Number.isInteger(playerCount) && playerCount >= 2 && playerCount <= 5, 'Choose 2–5 players.');
+    check(Number.isInteger(playerCount) && playerCount >= 1 && playerCount <= 5, 'Choose 1–5 players.');
     const r = rules.get(variant);
-    return { variant, playerCount, players: [player(name, r)], phase: 'waiting', round: 1, turn: 0,
+    return { variant, playerCount, players: [player(name, r)], phase: playerCount === 1 ? 'playing' : 'waiting', round: 1, turn: 0,
         ...freshTurn(r), revision: 0, log: [], updated: Date.now() };
 }
 function joinRoom(room, name) {

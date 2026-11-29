@@ -1,0 +1,145 @@
+body {
+    display: block;
+    height: auto;
+    min-height: 100dvh;
+    overflow: auto;
+    padding: clamp(16px, 4vw, 40px);
+}
+
+.wrap {
+    max-width: 720px;
+    margin: 0 auto;
+    text-align: left;
+}
+
+.top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1em;
+    margin-bottom: 1.5em;
+    font-size: .95rem;
+}
+
+.top a {
+    color: var(--blue);
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.top a:hover {
+    text-decoration: underline;
+}
+
+.top a.play {
+    padding: .45em .9em;
+    border-radius: 8px;
+    background: var(--green);
+    color: var(--on-green);
+}
+
+.top a.play:hover {
+    background: var(--green-hover);
+    text-decoration: none;
+}
+
+h1 {
+    margin: 0 0 .25em;
+    font-size: clamp(1.6rem, 4vw, 2.1rem);
+}
+
+.intro {
+    margin: 0 0 1.4em;
+    color: var(--muted);
+    font-size: .95rem;
+}
+
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5em;
+    margin-bottom: 1.2em;
+}
+
+.tab {
+    padding: .55em 1.1em;
+    font-size: .95rem;
+    background: var(--shade);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: none;
+}
+
+.tab:not(:disabled):hover {
+    background: var(--line);
+}
+
+.tab.active {
+    background: var(--green);
+    color: var(--on-green);
+    border-color: var(--green);
+}
+
+.tab.active:not(:disabled):hover {
+    background: var(--green-hover);
+}
+
+.status {
+    color: var(--muted);
+    margin: 1.5em 0;
+}
+
+.status.error {
+    padding: .6em .9em;
+    border: 1px solid var(--warn-edge);
+    border-radius: 8px;
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+}
+
+.scores-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.scores-table th,
+.scores-table td {
+    padding: .6em .7em;
+    border-bottom: 1px solid var(--line);
+}
+
+.scores-table th {
+    color: var(--muted);
+    font-size: .8rem;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    text-align: left;
+}
+
+.scores-table .rank {
+    width: 3em;
+    color: var(--muted);
+}
+
+.scores-table .score {
+    text-align: right;
+    font-weight: 700;
+}
+
+.scores-table td.score {
+    color: var(--green);
+}
+
+.scores-table .players,
+.scores-table .date {
+    text-align: right;
+    color: var(--muted);
+    font-size: .9rem;
+    white-space: nowrap;
+}
+
+.scores-table tbody tr:hover {
+    background: var(--shade);
+}

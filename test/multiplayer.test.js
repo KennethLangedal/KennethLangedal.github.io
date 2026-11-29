@@ -1,7 +1,11 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { createRoom, joinRoom, act, snapshot, rules } = require('../server/game.js');
+const { createHighscoreStore, LIMIT } = require('../server/highscores.js');
 const { createServer } = require('../server/index.js');
 const start = (variant = 'yatzy', playerCount = 2) => {
     const room = createRoom(variant, 'Alice', playerCount);
@@ -113,7 +117,7 @@ test('room validation, full rooms and public snapshots never expose tokens', () 
 });
 
 test('five-player rooms wait for every seat, reject overflow and validate the player count', () => {
-    for (const count of [0, 1, 6, 2.5, '5', null]) assert.throws(() => createRoom('maxi', 'Alice', count), /2–5/);
+    for (const count of [0, 6, 2.5, '5', null]) assert.throws(() => createRoom('maxi', 'Alice', count), /1–5/);
     assert.equal(createRoom('maxi', 'Alice').playerCount, 2);
     const room = createRoom('maxi', 'Alice', 5);
     for (let i = 1; i < 5; i++) {
@@ -147,7 +151,7 @@ test('five Maxi players keep their own bank of rolls and wrap back to the first 
 });
 
 test('HTTP room lifecycle, rematch, authentication, SSE sync, reload and public file isolation', { timeout: 10000 }, async t => {
-    const server = createServer();
+    const server = createServer({ highscoresPath: null });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => { server.closeAllConnections(); server.close(); });
     const base = `http://127.0.0.1:${server.address().port}`;
@@ -220,7 +224,7 @@ test('HTTP room lifecycle, rematch, authentication, SSE sync, reload and public 
 });
 
 test('five authenticated players receive live rolls and scores, restore their seats and rotate turns', { timeout: 10000 }, async t => {
-    const server = createServer();
+    const server = createServer({ highscoresPath: null });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const abort = new AbortController();
     t.after(() => { abort.abort(); server.closeAllConnections(); server.close(); });
@@ -267,4 +271,70 @@ test('five authenticated players receive live rolls and scores, restore their se
     }
     assert.equal(current.turn, 0); assert.equal(current.rolls, 5);
     for (let player = 0; player < 5; player++) assert.deepEqual(await get(tokens[player]), { ...current, you: player });
+});
+
+test('1-player solo rooms start immediately, reject joins, finish and support rematches', () => {
+    const room = createRoom('yatzy', 'SoloPlayer', 1);
+    assert.equal(room.phase, 'playing');
+    assert.equal(room.playerCount, 1);
+    assert.throws(() => joinRoom(room, 'Intruder'), /full/);
+    const r = rules.get('yatzy');
+    for (let cell = 0; cell < r.nCells; cell++) {
+        assert.equal(room.turn, 0);
+        move(room, 'roll', {}, () => 6);
+        move(room, 'score', { cell });
+    }
+    assert.equal(room.phase, 'finished');
+    act(room, 0, { type: 'replay', revision: room.revision });
+    assert.equal(room.phase, 'playing');
+    assert.equal(room.round, 2);
+    assert.equal(room.players[0].score, 0);
+});
+
+test('highscores store persists, sorts descending, caps at 50 and is served via HTTP with CORS', { timeout: 10000 }, async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yatzy-hs-'));
+    const filePath = path.join(dir, 'highscores.json');
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const store = createHighscoreStore(filePath);
+    for (let i = 0; i < LIMIT + 10; i++) {
+        store.record({ variant: 'maxi', playerCount: 1, players: [{ name: `P${i}`, score: i * 10, bonus: 0 }] });
+    }
+    await store.flush();
+    const reloaded = createHighscoreStore(filePath);
+    const maxiList = reloaded.get().maxi;
+    assert.equal(maxiList.length, LIMIT);
+    assert.equal(maxiList[0].score, (LIMIT + 9) * 10);
+    assert.equal(maxiList[LIMIT - 1].score, 100);
+
+    const server = createServer({ highscoresPath: filePath });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const post = (url, body, token) => fetch(base + url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body)
+    });
+
+    const created = await post('/api/rooms', { name: 'Kenneth', variant: 'yahtzee', playerCount: 1 });
+    assert.equal(created.status, 201);
+    const { id, token } = await created.json();
+    const endpoint = `/api/rooms/${id}`;
+    let state = await (await fetch(base + endpoint, { headers: { Authorization: `Bearer ${token}` } })).json();
+    assert.equal(state.phase, 'playing');
+    while (state.phase === 'playing') {
+        const cell = state.players[0].cells.indexOf(null);
+        state = await (await post(endpoint + '/action', { type: 'roll', revision: state.revision }, token)).json();
+        state = await (await post(endpoint + '/action', { type: 'score', cell, revision: state.revision }, token)).json();
+    }
+
+    const res = await fetch(base + '/api/highscores');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    const board = await res.json();
+    assert.equal(board.yahtzee.length, 1);
+    assert.equal(board.yahtzee[0].name, 'Kenneth');
+    assert.equal(board.yahtzee[0].score, state.players[0].score + state.players[0].bonus);
+    assert.equal(board.yahtzee[0].players, 1);
+    assert.equal((await fetch(base + '/highscores/')).status, 200);
+    assert.equal((await fetch(base + '/data/highscores.json')).status, 404);
 });

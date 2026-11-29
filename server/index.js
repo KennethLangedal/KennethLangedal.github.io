@@ -4,12 +4,15 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { createRoom, joinRoom, act, snapshot } = require('./game.js');
+const { createHighscoreStore } = require('./highscores.js');
 const ROOT = path.resolve(__dirname, '..');
 const TTL = 24 * 60 * 60 * 1000;
 const MAX_ROOMS = 1000;
 
-function createServer() {
+function createServer(options = {}) {
     const rooms = new Map(), streams = new Map(), limits = new Map();
+    const highscoresPath = options.highscoresPath !== undefined ? options.highscoresPath : path.join(ROOT, 'data', 'highscores.json');
+    const highscores = createHighscoreStore(highscoresPath);
     function publish(id) {
         for (const stream of streams.get(id) || []) stream.write(`data: ${JSON.stringify({ ...snapshot(rooms.get(id)), you: stream.playerIndex })}\n\n`);
     }
@@ -56,7 +59,14 @@ function createServer() {
                     }
                     const index = room.players.findIndex(p => `Bearer ${p.token}` === req.headers.authorization);
                     if (index < 0) return send(401, { error: 'Rejoin this room from your original browser.' });
-                    act(room, index, data); publish(id); return send(200, snapshot(room));
+                    const wasFinished = room.phase === 'finished';
+                    act(room, index, data);
+                    if (!wasFinished && room.phase === 'finished') highscores.record(room);
+                    publish(id); return send(200, snapshot(room));
+                }
+                if (req.method === 'GET' && url.pathname === '/api/highscores') {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+                    return res.end(JSON.stringify(highscores.get()));
                 }
                 const stateMatch = url.pathname.match(/^\/api\/rooms\/([a-f0-9]{12})$/);
                 if (req.method === 'GET' && stateMatch) {
@@ -88,7 +98,7 @@ function createServer() {
             let file = decodeURIComponent(url.pathname);
             if (file.endsWith('/')) file += 'index.html';
             // Explicit public directories: never serve server code, credentials, or dotfiles.
-            if (!(file === '/index.html' || /^\/(shared|img|maxi|yatzy|yahtzee|multiplayer)\/[a-zA-Z0-9_./-]+$/.test(file)) || file.split('/').some(p => p.startsWith('.'))) return send(404, { error: 'Not found.' });
+            if (!(file === '/index.html' || /^\/(shared|img|maxi|yatzy|yahtzee|multiplayer|highscores)\/[a-zA-Z0-9_./-]+$/.test(file)) || file.split('/').some(p => p.startsWith('.'))) return send(404, { error: 'Not found.' });
             const absolute = path.resolve(ROOT, '.' + file);
             if (!absolute.startsWith(ROOT + path.sep)) return send(404, { error: 'Not found.' });
             const content = await fs.readFile(absolute);

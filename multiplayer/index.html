@@ -15,10 +15,10 @@
             <h1 id="lobby-title">Play with friends</h1>
             <label>Your name<input id="name" maxlength="24" required autocomplete="nickname"></label>
             <label id="variant-label">Game<select id="variant"><option value="maxi">Maxi Yatzy</option><option value="yatzy">Yatzy</option><option value="yahtzee">Yahtzee</option></select></label>
-            <label id="player-count-label">Players<select id="player-count"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option><option value="5">5 players</option></select></label>
+            <label id="player-count-label">Players<select id="player-count"><option value="1">1 player (Solo)</option><option value="2" selected>2 players</option><option value="3">3 players</option><option value="4">4 players</option><option value="5">5 players</option></select></label>
             <button id="submit" type="submit">Create private room</button>
-            <p id="setup-note">Choose 2–5 players, then share the invite link. The game starts when everyone has joined.</p>
-            <a href="https://kennethlangedal.github.io/maxi/">Play solo</a>
+            <p id="setup-note">Choose 1–5 players. For 2–5 players, share the invite link — the game starts when everyone has joined.</p>
+            <p class="lobby-links"><a href="https://kennethlangedal.github.io/maxi/">Play vs robot</a> · <a href="https://kennethlangedal.github.io/highscores/">Highscores</a></p>
         </form>
     </section>
     <section id="game" hidden>
@@ -35,6 +35,7 @@
             <span id="connection">Connecting…</span><span id="turn"></span>
             <button id="open-analysis" type="button" hidden>Game breakdown</button>
             <button id="replay" type="button" hidden disabled>Play again</button>
+            <a id="highscores-link" href="https://kennethlangedal.github.io/highscores/" hidden>Highscores</a>
             <a id="new-game" href="/multiplayer/" hidden>New room</a>
         </div>
         <div id="invite" hidden>

@@ -120,9 +120,14 @@ function render() {
         : state.phase === 'finished' ? result()
         : myIndex === state.turn ? 'Your turn' : state.players[state.turn].name + '’s turn';
     // In group games the active column may be outside the visible part of the sheet.
-    $('offline').hidden = connected && state.phase === 'playing' && playerCount === 2;
+    $('offline').hidden = connected && state.phase === 'playing' && playerCount <= 2;
     $('offline').classList.toggle('group-status', playerCount > 2);
     $('new-game').hidden = state.phase !== 'finished';
+    const highscoresLink = $('highscores-link');
+    if (highscoresLink) {
+        highscoresLink.hidden = state.phase !== 'finished';
+        highscoresLink.href = `https://kennethlangedal.github.io/highscores/#${state.variant}`;
+    }
     updateReplayButtons();
     const openAnalysisBtn = $('open-analysis');
     if (openAnalysisBtn) openAnalysisBtn.hidden = state.phase !== 'finished';
@@ -270,6 +275,7 @@ function render() {
 function result() {
     const totals = state.players.map(p => p.score + p.bonus);
     const best = Math.max(...totals);
+    if (state.players.length === 1) return `${state.players[0].name} finished with ${best} points!`;
     const winners = state.players.filter((_, i) => totals[i] === best).map(p => p.name);
     return winners.length === 1 ? `${winners[0]} wins! ${best} points.` : `${winners.join(', ')} tie for first! ${best} points each.`;
 }
@@ -286,6 +292,9 @@ async function action(data) {
         message(error.message);
     } finally { busy = false; render(); }
 }
+$('player-count').onchange = () => {
+    if (!roomId) $('submit').textContent = $('player-count').value === '1' ? 'Start solo game' : 'Create private room';
+};
 $('setup').onsubmit = async event => {
     event.preventDefault(); $('submit').disabled = true; message();
     try {
