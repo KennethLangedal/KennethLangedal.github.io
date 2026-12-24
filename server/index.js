@@ -1,20 +1,125 @@
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { createRoom, joinRoom, act, snapshot } = require('./game.js');
 const { createHighscoreStore } = require('./highscores.js');
+const { MaxiWinBot } = require('./bot.js');
+const { TuridBot } = require('./turid_bot.js');
+const { CarolinaV2Bot } = require('./carolina_v2_bot.js');
+const { EvSolverBot } = require('./ev_bot.js');
+const { MaxWinBot } = require('./maxwin_bot.js');
+const { ShapeNet, NetValues } = require('./maxi_shape.js');
+const { EvTable, defaultTablePath } = require('./maxi_exact.js');
 const ROOT = path.resolve(__dirname, '..');
 const TTL = 24 * 60 * 60 * 1000;
 const MAX_ROOMS = 1000;
 
+/* The solved game, if it has been built on this machine. */
+function openTable() {
+    try { return EvTable.open(); } catch (err) { console.error(err.message); return null; }
+}
+
 function createServer(options = {}) {
-    const rooms = new Map(), streams = new Map(), limits = new Map();
+    const rooms = new Map(), streams = new Map(), limits = new Map(), botActive = new Set();
     const highscoresPath = options.highscoresPath !== undefined ? options.highscoresPath : path.join(ROOT, 'data', 'highscores.json');
     const highscores = createHighscoreStore(highscoresPath);
+    const carolinaBot = options.bot !== undefined ? options.bot : new MaxiWinBot(options.botWeightsPath);
+    const turidBot = options.turidBot !== undefined
+        ? options.turidBot
+        : (options.bot !== undefined ? options.bot : new TuridBot(options.turidWeightsPath));
+    const carolinaV2Bot = options.carolinaV2Bot !== undefined
+        ? options.carolinaV2Bot
+        : (options.bot !== undefined ? options.bot : new CarolinaV2Bot(options.carolinaV2WeightsPath));
+    const table = options.evTable !== undefined ? options.evTable : openTable();
+    const shapeNet = new ShapeNet();
+    const evBot = options.evBot !== undefined
+        ? options.evBot
+        : new EvSolverBot({ table, solverHost: options.evSolverHost, fallbackValues: () => new NetValues(shapeNet) });
+    const maxWinBot = options.maxWinBot !== undefined ? options.maxWinBot : new MaxWinBot({ table, net: shapeNet });
+    const bots = { turid: turidBot, carolina_v2: carolinaV2Bot, carolina: carolinaBot, ev: evBot, maxwin: maxWinBot };
+    const botDelayMs = options.botDelayMs !== undefined ? options.botDelayMs : 550;
+    let closed = false;
+
+    const pause = ms => ms <= 0 ? Promise.resolve() : new Promise(resolve => {
+        const t = setTimeout(resolve, ms);
+        t.unref();
+    });
+
     function publish(id) {
-        for (const stream of streams.get(id) || []) stream.write(`data: ${JSON.stringify({ ...snapshot(rooms.get(id)), you: stream.playerIndex })}\n\n`);
+        const room = rooms.get(id);
+        if (!room) return;
+        for (const stream of streams.get(id) || []) stream.write(`data: ${JSON.stringify({ ...snapshot(room), you: stream.playerIndex })}\n\n`);
+    }
+
+    function maybeDriveBots(id) {
+        if (closed || botActive.has(id)) return;
+        const room = rooms.get(id);
+        if (!room || room.phase !== 'playing' || !room.players[room.turn]?.isBot) return;
+        botActive.add(id);
+        (async () => {
+            try {
+                while (!closed) {
+                    const current = rooms.get(id);
+                    if (!current || current.phase !== 'playing') break;
+                    const seat = current.turn;
+                    if (!current.players[seat]?.isBot) break;
+
+                    // Mandatory initial roll of the bot's turn
+                    if (!current.rolled) {
+                        await pause(botDelayMs);
+                        if (closed || rooms.get(id) !== current || current.phase !== 'playing' || current.turn !== seat) break;
+                        act(current, seat, { type: 'roll', revision: current.revision });
+                        publish(id);
+                    }
+
+                    // Solve the entire turn once; every roll of it is then a lookup
+                    const plan = (bots[current.players[seat].botModel] || carolinaBot).planTurn(current, seat);
+
+                    while (!closed && rooms.get(id) === current && current.phase === 'playing' && current.turn === seat) {
+                        await pause(botDelayMs);
+                        if (closed || rooms.get(id) !== current || current.phase !== 'playing' || current.turn !== seat) break;
+
+                        const decision = await plan.decide(current.dice, current.rolls);
+                        if (closed || rooms.get(id) !== current || current.phase !== 'playing' || current.turn !== seat) break;
+                        if (decision.type === 'score') {
+                            const wasFinished = current.phase === 'finished';
+                            act(current, seat, { type: 'score', cell: decision.cell, revision: current.revision });
+                            if (!wasFinished && current.phase === 'finished') highscores.record(current);
+                            publish(id);
+                            break;
+                        }
+
+                        // Apply target hold mask so humans see which dice the bot keeps
+                        let toggled = false;
+                        for (let d = 0; d < decision.held.length; d++) {
+                            if (current.held[d] !== decision.held[d]) {
+                                act(current, seat, { type: 'hold', die: d, revision: current.revision });
+                                toggled = true;
+                            }
+                        }
+                        if (toggled) {
+                            publish(id);
+                            await pause(Math.round(botDelayMs * 0.75));
+                            if (closed || rooms.get(id) !== current || current.phase !== 'playing' || current.turn !== seat) break;
+                        }
+                        act(current, seat, { type: 'roll', revision: current.revision });
+                        publish(id);
+                    }
+                }
+            } catch (err) {
+                console.error('Bot turn error:', err);
+            } finally {
+                botActive.delete(id);
+                // Re-check in case a rematch or state change handed turn back to a bot
+                const latest = rooms.get(id);
+                if (!closed && latest && latest.phase === 'playing' && latest.players[latest.turn]?.isBot) {
+                    maybeDriveBots(id);
+                }
+            }
+        })();
     }
     const timer = setInterval(() => {
         const now = Date.now();
@@ -45,8 +150,11 @@ function createServer(options = {}) {
                     if (!data || typeof data !== 'object' || Array.isArray(data)) return send(400, { error: 'Invalid request.' });
                     if (url.pathname === '/api/rooms') {
                         if (rooms.size >= MAX_ROOMS) return send(503, { error: 'Server full. Try again later.' });
-                        const room = createRoom(data.variant, data.name, data.playerCount);
+                        const botCount = data.botCount === undefined ? 0 : data.botCount;
+                        const botModel = data.botModel === undefined ? 'carolina' : data.botModel;
+                        const room = createRoom(data.variant, data.name, data.playerCount, botCount, botModel);
                         const id = randomBytes(6).toString('hex'); rooms.set(id, room);
+                        maybeDriveBots(id);
                         return send(201, { id, token: room.players[0].token });
                     }
                     const match = url.pathname.match(/^\/api\/rooms\/([a-f0-9]{12})\/(join|action)$/);
@@ -54,15 +162,15 @@ function createServer(options = {}) {
                     const [, id, op] = match, room = rooms.get(id);
                     if (!room) return send(404, { error: 'Room expired or not found. Create a new game.' });
                     if (op === 'join') {
-                        const p = joinRoom(room, data.name); publish(id);
+                        const p = joinRoom(room, data.name); publish(id); maybeDriveBots(id);
                         return send(200, { id, token: p.token });
                     }
-                    const index = room.players.findIndex(p => `Bearer ${p.token}` === req.headers.authorization);
+                    const index = room.players.findIndex(p => p.token && `Bearer ${p.token}` === req.headers.authorization);
                     if (index < 0) return send(401, { error: 'Rejoin this room from your original browser.' });
                     const wasFinished = room.phase === 'finished';
                     act(room, index, data);
                     if (!wasFinished && room.phase === 'finished') highscores.record(room);
-                    publish(id); return send(200, snapshot(room));
+                    publish(id); maybeDriveBots(id); return send(200, snapshot(room));
                 }
                 if (req.method === 'GET' && url.pathname === '/api/highscores') {
                     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
@@ -72,7 +180,7 @@ function createServer(options = {}) {
                 if (req.method === 'GET' && stateMatch) {
                     const room = rooms.get(stateMatch[1]);
                     if (!room) return send(404, { error: 'Room expired or not found.' });
-                    const you = room.players.findIndex(p => `Bearer ${p.token}` === req.headers.authorization);
+                    const you = room.players.findIndex(p => p.token && `Bearer ${p.token}` === req.headers.authorization);
                     if (you < 0) return send(401, { error: 'Invalid player.' });
                     return send(200, { ...snapshot(room), you });
                 }
@@ -81,7 +189,7 @@ function createServer(options = {}) {
                     const id = match[1], room = rooms.get(id);
                     if (!room) return send(404, { error: 'Room expired or not found.' });
                     // EventSource cannot send Authorization headers. Tokens stay out of invite links.
-                    const you = room.players.findIndex(p => p.token === url.searchParams.get('token'));
+                    const you = room.players.findIndex(p => p.token && p.token === url.searchParams.get('token'));
                     if (you < 0) return send(401, { error: 'Invalid player.' });
                     const clients = streams.get(id) || new Set();
                     if (clients.size >= room.playerCount * 4) return send(429, { error: 'Too many open tabs for this room.' });
@@ -110,11 +218,14 @@ function createServer(options = {}) {
             send(error.code === 'ENOENT' || error.code === 'EISDIR' ? 404 : 400, { error: error.code ? 'Not found.' : error.message });
         }
     });
-    server.on('close', () => clearInterval(timer));
+    server.on('close', () => { closed = true; clearInterval(timer); if (options.evTable === undefined) table?.close(); });
     return server;
 }
 if (require.main === module) {
     const port = Number(process.env.PORT || 3000);
-    createServer().listen(port, '0.0.0.0', () => console.log(`Yatzy ready at http://localhost:${port}/multiplayer/`));
+    createServer().listen(port, '0.0.0.0', () => {
+        console.log(`Yatzy ready at http://localhost:${port}/multiplayer/`);
+        if (!fsSync.existsSync(defaultTablePath())) console.log('Tip: "npm run build:tables" solves Maxi Yatzy on this machine (once, a few minutes) for full-strength, offline bots.');
+    });
 }
 module.exports = { createServer };

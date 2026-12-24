@@ -16,8 +16,11 @@
             <label>Your name<input id="name" maxlength="24" required autocomplete="nickname"></label>
             <label id="variant-label">Game<select id="variant"><option value="maxi">Maxi Yatzy</option><option value="yatzy">Yatzy</option><option value="yahtzee">Yahtzee</option></select></label>
             <label id="player-count-label">Players<select id="player-count"><option value="1">1 player (Solo)</option><option value="2" selected>2 players</option><option value="3">3 players</option><option value="4">4 players</option><option value="5">5 players</option></select></label>
+            <label id="bot-count-label">AI bots<select id="bot-count"><option value="0" selected>0 (Humans only)</option><option value="1">1 AI bot (Solo vs AI)</option></select></label>
+            <label id="bot-model-label" hidden>AI model<select id="bot-model"><option value="maxwin" selected>TURID da DESTROYER — Strongest</option><option value="ev">EV Robot — Exact EV</option><option value="carolina_v2">CaROLINa v2 — Very Hard</option><option value="turid">TURID — Very Hard</option><option value="carolina">CaROLINa — Hard</option><option value="mixed">Mix — Mixed difficulty</option></select></label>
+            <div id="bot-difficulty" aria-live="polite" aria-atomic="true" hidden><span id="bot-difficulty-badge" class="difficulty-badge"></span><span id="bot-difficulty-text"></span></div>
             <button id="submit" type="submit">Create private room</button>
-            <p id="setup-note">Choose 1–5 players. For 2–5 players, share the invite link — the game starts when everyone has joined.</p>
+            <p id="setup-note">Choose 1–5 players. Add AI bots in Maxi Yatzy to play solo vs AI or mix bots with friends (bot scores are excluded from Highscores).</p>
             <p class="lobby-links"><a href="https://kennethlangedal.github.io/maxi/">Play vs robot</a> · <a href="https://kennethlangedal.github.io/highscores/">Highscores</a></p>
         </form>
     </section>

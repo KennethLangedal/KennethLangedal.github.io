@@ -312,13 +312,127 @@ async function action(data) {
         message(error.message);
     } finally { busy = false; render(); }
 }
-$('player-count').onchange = () => {
-    if (!roomId) $('submit').textContent = $('player-count').value === '1' ? 'Start solo game' : 'Create private room';
+const MIX_ORDER = ['turid', 'carolina_v2', 'carolina', 'ev'];
+const BOT_DIFFICULTY = {
+    maxwin: {
+        name: 'TURID da DESTROYER',
+        badge: 'Strongest',
+        tier: 'extreme',
+        summary: 'Plays to finish first: exact expected scores plus true win odds, with the last three turns searched completely. Gambles when behind, plays safe when ahead.',
+    },
+    carolina: {
+        name: 'CaROLINa',
+        badge: 'Hard',
+        tier: 'hard',
+        summary: 'The original neural AI. Takes chances, but clearly weaker than the EV Robot.',
+    },
+    ev: {
+        name: 'EV Robot',
+        badge: 'Exact EV',
+        tier: 'ev',
+        summary: 'Mathematically optimal for points (496.6 on average). Ignores the standings.',
+    },
+    turid: {
+        name: 'TURID',
+        badge: 'Very Hard',
+        tier: 'very-hard',
+        summary: 'Neural AI that plays the scoreboard. Wins slightly less often than the EV Robot.',
+    },
+    carolina_v2: {
+        name: 'CaROLINa v2',
+        badge: 'Very Hard',
+        tier: 'very-hard',
+        summary: 'Neural AI: plays for points early, then for the win. About level with the EV Robot.',
+    },
+    mixed: {
+        name: 'Mix',
+        badge: 'Mixed',
+        tier: 'mixed',
+        summary(botCount) {
+            const counts = new Map();
+            for (let i = 0; i < botCount; i++) {
+                const m = MIX_ORDER[i % MIX_ORDER.length];
+                counts.set(m, (counts.get(m) || 0) + 1);
+            }
+            return MIX_ORDER.filter(m => counts.has(m)).map(m => {
+                const n = counts.get(m);
+                const { name, badge } = BOT_DIFFICULTY[m];
+                return `${n > 1 ? `${n}× ` : ''}${name} (${badge})`;
+            }).join(' + ');
+        },
+    },
 };
+function syncLobbyControls() {
+    if (roomId) return;
+    const variant = $('variant').value;
+    const total = Number($('player-count').value);
+    const botLabel = $('bot-count-label');
+    const botSelect = $('bot-count');
+    const modelLabel = $('bot-model-label');
+    const modelSelect = $('bot-model');
+    const difficultyBox = $('bot-difficulty');
+    const allowBots = variant === 'maxi' && total >= 2;
+    botLabel.hidden = !allowBots;
+    if (allowBots) {
+        if (botSelect.options.length !== total) {
+            const prev = Math.min(Number(botSelect.value) || 0, total - 1);
+            botSelect.replaceChildren(...Array.from({ length: total }, (_, b) => {
+                const opt = document.createElement('option');
+                opt.value = String(b);
+                if (b === 0) opt.textContent = '0 (Humans only)';
+                else if (b === total - 1) opt.textContent = `${b} AI ${b === 1 ? 'bot' : 'bots'} (Solo vs AI)`;
+                else opt.textContent = `${b} AI ${b === 1 ? 'bot' : 'bots'} + ${total - b} humans`;
+                return opt;
+            }));
+            botSelect.value = String(prev);
+        }
+    } else {
+        botSelect.value = '0';
+    }
+    const bots = allowBots ? Number(botSelect.value) : 0;
+    const showBotModel = allowBots && bots > 0;
+    if (modelLabel && modelSelect) {
+        modelLabel.hidden = !showBotModel;
+        const mixOpt = modelSelect.querySelector('option[value="mixed"]');
+        if (mixOpt) {
+            mixOpt.hidden = bots < 2;
+            mixOpt.disabled = bots < 2;
+            mixOpt.textContent = bots >= 2 ? `Mix — Mixed difficulty (${bots} bots)` : 'Mix — Mixed difficulty';
+            if (bots < 2 && modelSelect.value === 'mixed') modelSelect.value = 'maxwin';
+        }
+    }
+    if (difficultyBox) {
+        difficultyBox.hidden = !showBotModel;
+        if (showBotModel && modelSelect) {
+            const info = BOT_DIFFICULTY[modelSelect.value] || BOT_DIFFICULTY.maxwin;
+            const badge = $('bot-difficulty-badge');
+            const text = $('bot-difficulty-text');
+            const summary = typeof info.summary === 'function' ? info.summary(bots) : info.summary;
+            if (badge) {
+                if (badge.textContent !== info.badge) badge.textContent = info.badge;
+                badge.className = `difficulty-badge ${info.tier}`;
+            }
+            if (text && text.textContent !== summary) text.textContent = summary;
+            difficultyBox.dataset.tier = info.tier;
+        }
+    }
+    if (total === 1) $('submit').textContent = 'Start solo game';
+    else if (bots === total - 1) $('submit').textContent = 'Start game vs AI';
+    else $('submit').textContent = 'Create private room';
+}
+$('variant').onchange = syncLobbyControls;
+$('player-count').onchange = syncLobbyControls;
+$('bot-count').onchange = syncLobbyControls;
+if ($('bot-model')) $('bot-model').onchange = syncLobbyControls;
+window.addEventListener('pageshow', syncLobbyControls);
 $('setup').onsubmit = async event => {
     event.preventDefault(); $('submit').disabled = true; message();
     try {
-        const data = await request(roomId ? `/api/rooms/${roomId}/join` : '/api/rooms', { name: $('name').value, variant: $('variant').value, playerCount: Number($('player-count').value) });
+        const variant = $('variant').value;
+        const playerCount = Number($('player-count').value);
+        const botCount = !roomId && variant === 'maxi' && playerCount >= 2 ? Number($('bot-count').value) : 0;
+        const botModel = botCount > 0 && $('bot-model') ? $('bot-model').value : 'carolina';
+        const data = await request(roomId ? `/api/rooms/${roomId}/join` : '/api/rooms', { name: $('name').value, variant, playerCount, botCount, botModel });
         roomId = data.id; saveCredential(data.token);
         history.replaceState(null, '', `?room=${roomId}`); connect();
     } catch (error) { message(error.message); }
@@ -336,5 +450,7 @@ if (roomId && !/^[a-f0-9]{12}$/.test(roomId)) { message('That invite link is inv
 if (roomId) {
     try { credential = localStorage.getItem(storageKey()); } catch { /* Joining still works without storage. */ }
     if (credential) connect();
-    else { $('lobby-title').textContent = 'Join your friends'; $('variant-label').hidden = true; $('player-count-label').hidden = true; $('submit').textContent = 'Join game'; $('setup-note').textContent = 'Enter your name to join the room.'; }
+    else { $('lobby-title').textContent = 'Join your friends'; $('variant-label').hidden = true; $('player-count-label').hidden = true; $('bot-count-label').hidden = true; if ($('bot-model-label')) $('bot-model-label').hidden = true; if ($('bot-difficulty')) $('bot-difficulty').hidden = true; $('submit').textContent = 'Join game'; $('setup-note').textContent = 'Enter your name to join the room.'; }
+} else {
+    syncLobbyControls();
 }
