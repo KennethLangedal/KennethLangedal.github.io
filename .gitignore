@@ -1,1 +1,17 @@
 data/
+local_assets/
+trainer/.venv/
+trainer/checkpoints/
+trainer/**/checkpoints/
+trainer/__pycache__/
+trainer/**/__pycache__/
+trainer/*.pt
+trainer/**/*.pt
+trainer/*.pth
+trainer/**/*.pth
+trainer/*.npz
+trainer/**/*.npz
+trainer/exact/make_playouts
+trainer/exact/*.exe
+trainer/exact/*.pdb
+trainer/exact/*.bin

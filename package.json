@@ -2,6 +2,6 @@
   "name": "yatzy-with-friends",
   "private": true,
   "version": "1.0.0",
-  "scripts": { "start": "node server/index.js", "test": "node --test" },
+  "scripts": { "start": "node server/index.js", "test": "node --test", "build:tables": "node tools/build_maxi_table.js" },
   "engines": { "node": ">=22" }
 }

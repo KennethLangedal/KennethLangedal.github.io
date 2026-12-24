@@ -6,6 +6,10 @@ const path = require('node:path');
 const VARIANTS = ['maxi', 'yatzy', 'yahtzee'];
 const LIMIT = 50;
 
+function isBotPlayer(p) {
+    return !p || p.isBot === true || Boolean(p.botModel) || p.token === null;
+}
+
 function emptyBoard() {
     return Object.fromEntries(VARIANTS.map(v => [v, []]));
 }
@@ -61,17 +65,21 @@ function createHighscoreStore(filePath) {
     }
 
     function record(room) {
-        if (!room || !VARIANTS.includes(room.variant)) return;
+        if (!room || !VARIANTS.includes(room.variant) || !Array.isArray(room.players)) return;
         const date = new Date().toISOString();
         const list = board[room.variant];
+        let added = 0;
         for (const p of room.players) {
+            if (isBotPlayer(p)) continue;
             list.push({
                 name: p.name,
                 score: p.score + p.bonus,
                 players: room.playerCount,
                 date
             });
+            added++;
         }
+        if (added === 0) return;
         list.sort(compareEntries);
         if (list.length > LIMIT) list.length = LIMIT;
         persist();
@@ -84,4 +92,4 @@ function createHighscoreStore(filePath) {
     return { get, record, flush: () => writeQueue };
 }
 
-module.exports = { createHighscoreStore, VARIANTS, LIMIT };
+module.exports = { createHighscoreStore, isBotPlayer, VARIANTS, LIMIT };

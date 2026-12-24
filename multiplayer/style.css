@@ -10,6 +10,47 @@ label { display: block; margin: 1em 0; }
 input, select { display: block; width: 100%; padding: .7em; margin-top: .4em; font: inherit; border: 1px solid var(--rule); border-radius: 8px; color: var(--ink); background: var(--bg); }
 #lobby button { width: 100%; padding: .8em 1em; font-size: 1rem; margin-top: .5em; }
 #lobby p, #lobby a { font-size: .9rem; color: var(--muted); }
+:root {
+    --tier-hard-bg: var(--warn-bg);
+    --tier-hard-ink: var(--warn-ink);
+    --tier-hard-edge: var(--warn-edge);
+    --tier-very-hard-bg: #fef0e6;
+    --tier-very-hard-ink: #b03e00;
+    --tier-very-hard-edge: #f4b48c;
+    --tier-extreme-bg: #fce8e6;
+    --tier-extreme-ink: #a50e0e;
+    --tier-extreme-edge: #f6aea9;
+    --tier-mixed-bg: #e8f0fe;
+    --tier-mixed-ink: #174ea6;
+    --tier-mixed-edge: #aecbfa;
+    --tier-ev-bg: #e6f4ea;
+    --tier-ev-ink: #137333;
+    --tier-ev-edge: #a8dab5;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --tier-very-hard-bg: #382012;
+        --tier-very-hard-ink: #f7ad7b;
+        --tier-very-hard-edge: #8c4c26;
+        --tier-extreme-bg: #3b1c1c;
+        --tier-extreme-ink: #f28b82;
+        --tier-extreme-edge: #8c3330;
+        --tier-mixed-bg: #1d2b44;
+        --tier-mixed-ink: #a8c7fa;
+        --tier-mixed-edge: #3d5f99;
+        --tier-ev-bg: #153321;
+        --tier-ev-ink: #81c995;
+        --tier-ev-edge: #2f6b43;
+    }
+}
+#bot-difficulty { display: flex; align-items: flex-start; gap: .55em; margin: -.55em 0 .85em; padding: .5em .7em; border: 1px solid var(--line); border-radius: 8px; background: var(--shade); color: var(--muted); font-size: .82rem; line-height: 1.38; }
+#bot-difficulty-text { min-width: 0; }
+.difficulty-badge { flex: none; display: inline-flex; align-items: center; padding: .12em .55em; border: 1px solid var(--line); border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .02em; line-height: 1.3; white-space: nowrap; }
+.difficulty-badge.hard { background: var(--tier-hard-bg); color: var(--tier-hard-ink); border-color: var(--tier-hard-edge); }
+.difficulty-badge.very-hard { background: var(--tier-very-hard-bg); color: var(--tier-very-hard-ink); border-color: var(--tier-very-hard-edge); }
+.difficulty-badge.extreme { background: var(--tier-extreme-bg); color: var(--tier-extreme-ink); border-color: var(--tier-extreme-edge); }
+.difficulty-badge.mixed { background: var(--tier-mixed-bg); color: var(--tier-mixed-ink); border-color: var(--tier-mixed-edge); }
+.difficulty-badge.ev { background: var(--tier-ev-bg); color: var(--tier-ev-ink); border-color: var(--tier-ev-edge); }
 #invite { font-size: .85rem; }
 #invite label { margin: 0 0 .5em; }
 #invite button { padding: .5em 1em; font-size: inherit; }

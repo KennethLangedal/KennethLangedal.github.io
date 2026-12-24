@@ -337,4 +337,364 @@ test('highscores store persists, sorts descending, caps at 50 and is served via 
     assert.equal(board.yahtzee[0].players, 1);
     assert.equal((await fetch(base + '/highscores/')).status, 200);
     assert.equal((await fetch(base + '/data/highscores.json')).status, 404);
+    assert.equal((await fetch(base + '/trainer/README.md')).status, 404);
+    assert.equal((await fetch(base + '/server/bot.js')).status, 404);
+});
+
+test('Max-Win AI bot rooms validate bot counts, play complete 3P games, support rematches and exclude bots from highscores', { timeout: 15000 }, async t => {
+    assert.throws(() => createRoom('maxi', 'Solo', 2, 2), /fewer bots/);
+    assert.throws(() => createRoom('maxi', 'Solo', 2, -1), /fewer bots/);
+    assert.throws(() => createRoom('yatzy', 'Solo', 2, 1), /Maxi Yatzy/);
+
+    // Mixed human + bot room waits for remaining human seats
+    const mixed = createRoom('maxi', 'Alice', 3, 1);
+    assert.equal(mixed.phase, 'waiting');
+    assert.equal(mixed.players.length, 2);
+    assert.equal(Boolean(mixed.players[0].isBot), false);
+    assert.equal(mixed.players[1].isBot, true);
+    assert.equal(mixed.players[1].token, null);
+    joinRoom(mixed, 'Bob');
+    assert.equal(mixed.phase, 'playing');
+    assert.equal(mixed.players.length, 3);
+
+    // Full HTTP + SSE solo-vs-2-bots (3P Maxi Yatzy) match
+    const server = createServer({ highscoresPath: null, botDelayMs: 0 });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const post = (url, body, token) => fetch(base + url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body)
+    });
+    const get = (url, token) => fetch(base + url, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
+
+    const created = await post('/api/rooms', { name: 'HumanHero', variant: 'maxi', playerCount: 3, botCount: 2 });
+    assert.equal(created.status, 201);
+    const { id, token } = await created.json();
+    const endpoint = `/api/rooms/${id}`;
+
+    // Wait until it's the human's turn or game finishes
+    async function waitForHumanOrFinish() {
+        for (let tries = 0; tries < 200; tries++) {
+            const st = await get(endpoint, token);
+            if (st.phase === 'finished' || (st.phase === 'playing' && st.turn === 0)) return st;
+            await new Promise(r => setTimeout(r, 15));
+        }
+        throw new Error('Timed out waiting for bots to complete their turns');
+    }
+
+    let state = await waitForHumanOrFinish();
+    assert.equal(state.phase, 'playing');
+    assert.equal(state.players.length, 3);
+    assert.equal(state.players[1].isBot, true);
+    assert.equal(state.players[2].isBot, true);
+
+    // Play all 20 turns as human while the 2 bots play automatically between rounds
+    while (state.phase === 'playing') {
+        const cell = state.players[0].cells.indexOf(null);
+        state = await (await post(endpoint + '/action', { type: 'roll', revision: state.revision }, token)).json();
+        await post(endpoint + '/action', { type: 'score', cell, revision: state.revision }, token);
+        state = await waitForHumanOrFinish();
+    }
+
+    assert.equal(state.phase, 'finished');
+    for (const p of state.players) {
+        assert.equal(p.cells.every(c => c !== null), true);
+    }
+
+    // Highscores must record ONLY the human player, never the bots
+    const hs = await (await fetch(base + '/api/highscores')).json();
+    assert.equal(hs.maxi.length, 1);
+    assert.equal(hs.maxi[0].name, 'HumanHero');
+    assert.equal(hs.maxi[0].score, state.players[0].score + state.players[0].bonus);
+
+    // Rematch works cleanly with bots
+    const rematch = await post(endpoint + '/action', { type: 'replay', revision: state.revision }, token);
+    assert.equal(rematch.status, 200);
+    const rState = await rematch.json();
+    assert.equal(rState.phase, 'playing');
+    assert.equal(rState.round, 2);
+    assert.equal(rState.turn, 0);
+});
+
+test('TURID, CaROLINa v2, and CaROLINa bots coexist, validate botModel, and play mixed 4P rooms cleanly', { timeout: 20000 }, async t => {
+    assert.throws(() => createRoom('maxi', 'Hero', 2, 1, 'unknown'), /AI model/);
+
+    const turidRoom = createRoom('maxi', 'Hero', 2, 1, 'turid');
+    assert.equal(turidRoom.players[1].name, 'TURID');
+    assert.equal(turidRoom.players[1].botModel, 'turid');
+
+    const v2Room = createRoom('maxi', 'Hero', 2, 1, 'carolina_v2');
+    assert.equal(v2Room.players[1].name, 'CaROLINa v2');
+    assert.equal(v2Room.players[1].botModel, 'carolina_v2');
+
+    const carolinaRoom = createRoom('maxi', 'Hero', 2, 1, 'carolina');
+    assert.equal(carolinaRoom.players[1].name, 'CaROLINa');
+    assert.equal(carolinaRoom.players[1].botModel, 'carolina');
+
+    const mixRoom = createRoom('maxi', 'Hero', 4, 3, 'mixed');
+    assert.equal(mixRoom.players[1].name, 'TURID');
+    assert.equal(mixRoom.players[1].botModel, 'turid');
+    assert.equal(mixRoom.players[2].name, 'CaROLINa v2');
+    assert.equal(mixRoom.players[2].botModel, 'carolina_v2');
+    assert.equal(mixRoom.players[3].name, 'CaROLINa');
+    assert.equal(mixRoom.players[3].botModel, 'carolina');
+
+    const evRoom = createRoom('maxi', 'Hero', 2, 1, 'ev');
+    assert.equal(evRoom.players[1].name, 'EV Robot');
+    assert.equal(evRoom.players[1].botModel, 'ev');
+
+    const mix5Room = createRoom('maxi', 'Hero', 5, 4, 'mixed');
+    assert.deepEqual(mix5Room.players.slice(1).map(p => [p.name, p.botModel]), [
+        ['TURID', 'turid'],
+        ['CaROLINa v2', 'carolina_v2'],
+        ['CaROLINa', 'carolina'],
+        ['EV Robot', 'ev'],
+    ]);
+
+    // Verify full 5P HTTP match with 1 human vs TURID + CaROLINa v2 + CaROLINa + EV Robot
+    const server = createServer({ highscoresPath: null, botDelayMs: 0, evSolverHost: null });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const post = (url, body, token) => fetch(base + url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body)
+    });
+    const get = (url, token) => fetch(base + url, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
+
+    const created = await post('/api/rooms', { name: 'Tester', variant: 'maxi', playerCount: 5, botCount: 4, botModel: 'mixed' });
+    assert.equal(created.status, 201);
+    const { id, token } = await created.json();
+    const endpoint = `/api/rooms/${id}`;
+
+    async function waitForHumanOrFinish() {
+        for (let tries = 0; tries < 250; tries++) {
+            const st = await get(endpoint, token);
+            if (st.phase === 'finished' || (st.phase === 'playing' && st.turn === 0)) return st;
+            await new Promise(r => setTimeout(r, 15));
+        }
+        throw new Error('Timed out waiting for TURID + CaROLINa v2 + CaROLINa + EV Robot turns');
+    }
+
+    let state = await waitForHumanOrFinish();
+    assert.equal(state.players[1].name, 'TURID');
+    assert.equal(state.players[2].name, 'CaROLINa v2');
+    assert.equal(state.players[3].name, 'CaROLINa');
+    assert.equal(state.players[4].name, 'EV Robot');
+    while (state.phase === 'playing') {
+        const cell = state.players[0].cells.indexOf(null);
+        state = await (await post(endpoint + '/action', { type: 'roll', revision: state.revision }, token)).json();
+        await post(endpoint + '/action', { type: 'score', cell, revision: state.revision }, token);
+        state = await waitForHumanOrFinish();
+    }
+    assert.equal(state.phase, 'finished');
+    for (const p of state.players) assert.equal(p.cells.every(c => c !== null), true);
+    const hs = await (await fetch(base + '/api/highscores')).json();
+    assert.equal(hs.maxi.length, 1);
+    assert.equal(hs.maxi[0].name, 'Tester');
+    assert.equal(hs.maxi[0].score, state.players[0].score + state.players[0].bonus);
+    assert.equal(hs.maxi[0].players, 5);
+    const allRecordedNames = Object.values(hs).flat().map(e => e.name);
+    for (const botName of ['TURID', 'CaROLINa v2', 'CaROLINa', 'EV Robot']) {
+        assert.equal(allRecordedNames.includes(botName), false);
+    }
+    assert.equal((await fetch(base + '/server/turid_bot.js')).status, 404);
+    assert.equal((await fetch(base + '/server/carolina_v2_bot.js')).status, 404);
+    assert.equal((await fetch(base + '/server/ev_bot.js')).status, 404);
+});
+
+test('AI bots are excluded from highscores across store unit tests, human-finished mixed rooms, and rematches', { timeout: 25000 }, async t => {
+    // (a) Direct createHighscoreStore.record() unit tests: mixed humans + bots and all-bot rooms
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yatzy-bot-hs-'));
+    const allBotFile = path.join(dir, 'all-bots.json');
+    const mixedFile = path.join(dir, 'mixed.json');
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const allBotStore = createHighscoreStore(allBotFile);
+    allBotStore.record(null);
+    allBotStore.record({ variant: 'maxi', playerCount: 1, players: null });
+    allBotStore.record({
+        variant: 'maxi',
+        playerCount: 3,
+        players: [
+            { name: 'TURID', score: 620, bonus: 100, isBot: true },
+            { name: 'CaROLINa v2', score: 610, bonus: 100, botModel: 'turid' },
+            { name: 'CaROLINa', score: 600, bonus: 100, token: null },
+        ],
+    });
+    await allBotStore.flush();
+    assert.deepEqual(allBotStore.get().maxi, []);
+    assert.equal(fs.existsSync(allBotFile), false);
+    assert.deepEqual(createHighscoreStore(allBotFile).get().maxi, []);
+
+    const mixedStore = createHighscoreStore(mixedFile);
+    mixedStore.record({
+        variant: 'maxi',
+        playerCount: 5,
+        players: [
+            { name: 'Alice', score: 310, bonus: 100, token: 'human-token' },
+            { name: 'Bob', score: 250, bonus: 0 }, // token: undefined remains a valid human
+            { name: 'FlagBot', score: 590, bonus: 100, isBot: true, token: 'bogus' },
+            { name: 'ModelBot', score: 580, bonus: 100, botModel: 'turid', token: 'bogus' },
+            { name: 'NullTokenBot', score: 570, bonus: 100, token: null },
+            null,
+        ],
+    });
+    // Recording an all-bot room afterward must not add entries or corrupt saved human scores
+    mixedStore.record({
+        variant: 'maxi',
+        playerCount: 3,
+        players: [
+            { name: 'TURID', score: 650, bonus: 100, isBot: true, botModel: 'turid', token: null },
+            { name: 'CaROLINa v2', score: 640, bonus: 100, isBot: true, botModel: 'carolina_v2', token: null },
+            { name: 'CaROLINa', score: 630, bonus: 100, isBot: true, botModel: 'carolina', token: null },
+        ],
+    });
+    await mixedStore.flush();
+    const reloaded = createHighscoreStore(mixedFile).get();
+    assert.equal(reloaded.maxi.length, 2);
+    assert.deepEqual(reloaded.maxi.map(e => [e.name, e.score, e.players]), [
+        ['Alice', 410, 5],
+        ['Bob', 250, 5],
+    ]);
+    assert.deepEqual(reloaded.yatzy, []);
+    assert.deepEqual(reloaded.yahtzee, []);
+
+    // (b) Mixed 3P HTTP room (2 humans + 1 bot): seat 2 human finishes final turn via /action
+    const server = createServer({ highscoresPath: null, botDelayMs: 0 });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const post = (url, body, token) => fetch(base + url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body)
+    });
+    const get = (url, token) => fetch(base + url, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
+
+    const created = await post('/api/rooms', { name: 'Human1', variant: 'maxi', playerCount: 3, botCount: 1, botModel: 'turid' });
+    assert.equal(created.status, 201);
+    const { id, token: token1 } = await created.json();
+    const endpoint = `/api/rooms/${id}`;
+
+    const joined = await post(endpoint + '/join', { name: 'Human2' });
+    assert.equal(joined.status, 200);
+    const { token: token2 } = await joined.json();
+
+    async function waitForSeatOrFinish(expectedSeat, tok) {
+        for (let tries = 0; tries < 250; tries++) {
+            const st = await get(endpoint, tok);
+            if (st.phase === 'finished' || (st.phase === 'playing' && st.turn === expectedSeat)) return st;
+            await new Promise(r => setTimeout(r, 15));
+        }
+        throw new Error(`Timed out waiting for seat ${expectedSeat} or finish`);
+    }
+
+    async function playMixedGame(initialState) {
+        let state = initialState;
+        assert.equal(state.phase, 'playing');
+        assert.equal(state.turn, 0);
+        assert.equal(state.players.length, 3);
+        assert.equal(state.players[0].name, 'Human1');
+        assert.equal(state.players[1].name, 'TURID');
+        assert.equal(state.players[1].isBot, true);
+        assert.equal(state.players[2].name, 'Human2');
+
+        while (state.phase === 'playing') {
+            assert.equal(state.turn, 0);
+            const cell0 = state.players[0].cells.indexOf(null);
+            let res = await post(endpoint + '/action', { type: 'roll', revision: state.revision }, token1);
+            assert.equal(res.status, 200);
+            state = await res.json();
+            res = await post(endpoint + '/action', { type: 'score', cell: cell0, revision: state.revision }, token1);
+            assert.equal(res.status, 200);
+
+            // Bot (seat 1) plays automatically, then hands turn to Human2 (seat 2)
+            state = await waitForSeatOrFinish(2, token2);
+            assert.equal(state.phase, 'playing');
+            assert.equal(state.turn, 2);
+
+            const cell2 = state.players[2].cells.indexOf(null);
+            res = await post(endpoint + '/action', { type: 'roll', revision: state.revision }, token2);
+            assert.equal(res.status, 200);
+            state = await res.json();
+            res = await post(endpoint + '/action', { type: 'score', cell: cell2, revision: state.revision }, token2);
+            assert.equal(res.status, 200);
+            state = await res.json();
+        }
+        assert.equal(state.phase, 'finished');
+        assert.equal(state.turn, 2); // Seat 2 human finished the game on /action
+        for (const p of state.players) assert.equal(p.cells.every(c => c !== null), true);
+        return state;
+    }
+
+    const round1State = await playMixedGame(await get(endpoint, token1));
+    assert.equal(round1State.round, 1);
+
+    const expectedScores = (st) => [
+        { name: 'Human1', score: st.players[0].score + st.players[0].bonus, players: 3 },
+        { name: 'Human2', score: st.players[2].score + st.players[2].bonus, players: 3 },
+    ];
+    const sortEntries = (entries) => [...entries].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    const normalizeBoard = (entries) => sortEntries(entries.map(({ name, score, players }) => ({ name, score, players })));
+
+    const hs1 = await (await fetch(base + '/api/highscores')).json();
+    assert.equal(hs1.maxi.length, 2);
+    assert.deepEqual(normalizeBoard(hs1.maxi), sortEntries(expectedScores(round1State)));
+    assert.equal(hs1.maxi.some(e => e.name === 'TURID'), false);
+
+    // (c) Rematch (replay) played to completion in the bot room: bots remain excluded
+    const rematchRes = await post(endpoint + '/action', { type: 'replay', revision: round1State.revision }, token1);
+    assert.equal(rematchRes.status, 200);
+    const rematchStart = await rematchRes.json();
+    assert.equal(rematchStart.phase, 'playing');
+    assert.equal(rematchStart.round, 2);
+    assert.equal(rematchStart.turn, 0);
+
+    const round2State = await playMixedGame(rematchStart);
+    assert.equal(round2State.round, 2);
+
+    const hs2 = await (await fetch(base + '/api/highscores')).json();
+    assert.equal(hs2.maxi.length, 4);
+    assert.deepEqual(
+        normalizeBoard(hs2.maxi),
+        sortEntries([...expectedScores(round1State), ...expectedScores(round2State)])
+    );
+    assert.equal(hs2.maxi.some(e => e.name === 'TURID'), false);
+});
+
+test('AI bots clamp upper section scores above 84 identically for self and opponents', () => {
+    const { MaxiWinBot } = require('../server/bot.js');
+    const { TuridBot } = require('../server/turid_bot.js');
+    const { CarolinaV2Bot } = require('../server/carolina_v2_bot.js');
+
+    const bots = [
+        ['CaROLINa v1', new MaxiWinBot()],
+        ['TURID', new TuridBot()],
+        ['CaROLINa v2', new CarolinaV2Bot()],
+    ];
+
+    // Mid-game mask (all 6 upper cells + 3 lower cells filled -> 11 open cells, so CaROLINa v2 is in Max-Win phase)
+    const midMask = 0b00000000000111111111;
+    const dice = [6, 6, 5, 5, 4, 2];
+
+    for (const [label, bot] of bots) {
+        const enc84 = bot.model.encodeSheet(midMask, 84, 1);
+        const enc108 = bot.model.encodeSheet(midMask, 108, 1);
+        assert.equal(enc108.ev, enc84.ev, `${label}: encodeSheet EV must not change for upper > 84`);
+
+        const makeRoom = (oppUpper, myUpper) => ({
+            variant: 'maxi',
+            rolls: 2,
+            rolled: true,
+            players: [
+                { mask: midMask, upper: myUpper, score: 210, bonus: 100, extra: 1 },
+                { mask: midMask, upper: oppUpper, score: 230, bonus: 100, extra: 1 },
+            ],
+        });
+
+        const d84 = bot.planTurn(makeRoom(84, 84), 0).decide(dice, 2);
+        const d108 = bot.planTurn(makeRoom(108, 108), 0).decide(dice, 2);
+        assert.equal(d108.type, d84.type, `${label}: action type must match when upper > 84`);
+        assert.equal(d108.cell, d84.cell, `${label}: scored cell must match when upper > 84`);
+        assert.equal(d108.holdId, d84.holdId, `${label}: holdId must match when upper > 84`);
+        assert.equal(d108.value, d84.value, `${label}: evaluated value must match when upper > 84`);
+    }
 });
